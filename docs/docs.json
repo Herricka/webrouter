@@ -109,6 +109,9 @@
             "pages": [
               "integrations/overview",
               "integrations",
+              "integrations/langchain",
+              "integrations/claude",
+              "integrations/openai",
               "mcp-server"
             ]
           }
