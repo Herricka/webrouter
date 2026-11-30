@@ -44,7 +44,7 @@ jobs:
           # Wait up to 15 minutes. No request starts after that, so the step ends well inside the 20-minute job limit.
           while (( SECONDS < 900 )); do
             head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-            out=$(qodo "$API/get-pr-review-findings:invoke" --json "$(jq -nc --arg u "$url" '{arguments: {pr_url: $u}}')")
+            out=$(qodo "$API/get-pr-review-findings:invoke" --json "$(jq -nc --arg u "$url" '{arguments: {pr_url: $u, extended: true}}')")
             # Qodo may answer with an operation to poll instead of the result. Give it 30 seconds; a
             # stalled or failed operation then counts as not reviewed and the next round asks again.
             for _ in {1..6}; do
@@ -54,10 +54,16 @@ jobs:
               out=$(qodo "$API/operations/$id")
             done
 
-            reviewed=$(jq --arg url "$url" --arg head "$head" '.result | .pr_url == $url and (.review_session |
-              .status == "completed" and .review_complete == true and .commit_sha == $head)' <<< "$out")
-            if [[ "$reviewed" == true ]]; then
-              publish "$head" success "Qodo finished reviewing this commit"
+            # Done when Qodo completed its run on the head commit: either a finished review, or a run where
+            # Qodo judged the change trivial and skipped it. A skipped run never reports review_complete.
+            why=$(jq -r --arg url "$url" --arg head "$head" '.result | .review_session as $s |
+              if .pr_url != $url or $s.status != "completed" or $s.commit_sha != $head then empty
+              elif $s.review_complete == true then "Qodo finished reviewing this commit"
+              elif any(.review_runs[]?; .run_id == $s.run_id and .review_effort == "skip")
+              then "Qodo skipped this change as trivial"
+              else empty end' <<< "$out")
+            if [[ -n "$why" ]]; then
+              publish "$head" success "$why"
               exit 0
             fi
             if [[ "$head" != "$pending" ]]; then
